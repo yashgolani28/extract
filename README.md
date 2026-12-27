@@ -20,7 +20,7 @@ python -m pytest -q
 
 ## Scope
 
-Text-first invoices; OCR and PDF layout parsing are not implemented.
+Text-first invoices and text-layer PDFs. OCR and PDF layout parsing are not implemented. Submit a base64-encoded PDF (maximum 5 MB and 30 pages) to `POST /extract/pdf` as `{"pdf_base64":"..."}`. Field evidence includes page and page-local line. Textless pages trigger review rather than guessed data. Use only trusted PDFs in this local MVP; compressed PDF streams are not isolated in a sandbox.
 
 ## Next milestones
 
