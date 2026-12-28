@@ -3,11 +3,16 @@ import re
 import base64
 import binascii
 from io import BytesIO
+import shutil
+import subprocess
+from threading import Lock
+import pypdfium2 as pdfium
 from pypdf import PdfReader
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Extract", version="0.1.0")
+ocr_lock = Lock()
 class Invoice(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
 
@@ -48,9 +53,41 @@ def extract(req: Invoice):
 
 class PDFInvoice(BaseModel):
     pdf_base64: str = Field(min_length=1, max_length=7_000_000)
+    ocr: bool = False
+
+def ocr_page(pdf, index):
+    # Bound raster dimensions and subprocess duration; no shell or persistent files.
+    page = pdf[index]
+    try:
+        width, height = page.get_size()
+        if width <= 0 or height <= 0:
+            raise HTTPException(422, "Invalid page dimensions")
+        scale = min(3.0, 2400 / max(width, height))
+        bitmap = page.render(scale=scale)
+        try:
+            output = BytesIO()
+            bitmap.to_pil().save(output, format="PNG")
+        finally:
+            bitmap.close()
+        try:
+            proc = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
+                                  input=output.getvalue(), stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=12, check=True)
+            return proc.stdout.decode("utf-8", errors="replace")
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError):
+            raise HTTPException(503, "OCR failed or timed out")
+    finally:
+        page.close()
 
 @app.post("/extract/pdf")
 def extract_pdf(req: PDFInvoice):
+    # PDFium is not thread-safe; serialize optional raster/OCR operations.
+    if req.ocr:
+        with ocr_lock:
+            return _extract_pdf(req)
+    return _extract_pdf(req)
+
+def _extract_pdf(req: PDFInvoice):
     try:
         data = base64.b64decode(req.pdf_base64, validate=True)
     except (ValueError, binascii.Error):
@@ -65,16 +102,30 @@ def extract_pdf(req: PDFInvoice):
             raise HTTPException(422, "Encrypted PDFs are unsupported")
         if not 1 <= len(reader.pages) <= 30:
             raise HTTPException(422, "PDF must contain 1 to 30 pages")
-        lines, locations, blank = [], [], []
-        for page_number, page in enumerate(reader.pages, 1):
-            text = page.extract_text() or ""
-            if not text.strip():
-                blank.append(page_number)
-            for line_number, line in enumerate(text.splitlines(), 1):
-                lines.append(line)
-                locations.append((page_number, line_number))
-            if sum(map(len, lines)) + len(lines) > 100_000:
-                raise HTTPException(413, "Extracted text exceeds limit")
+        lines, locations, blank, ocr_pages = [], [], [], []
+        raster = None
+        if req.ocr:
+            if not shutil.which("tesseract"):
+                raise HTTPException(503, "Tesseract is not installed")
+            raster = pdfium.PdfDocument(data)
+        try:
+            for page_number, page in enumerate(reader.pages, 1):
+                text = page.extract_text() or ""
+                if not text.strip() and raster is not None:
+                    if len(ocr_pages) >= 5:
+                        raise HTTPException(422, "OCR limited to five textless pages per request")
+                    text = ocr_page(raster, page_number-1)
+                    ocr_pages.append(page_number)
+                if not text.strip():
+                    blank.append(page_number)
+                for line_number, line in enumerate(text.splitlines(), 1):
+                    lines.append(line)
+                    locations.append((page_number, line_number))
+                if sum(map(len, lines)) + len(lines) > 100_000:
+                    raise HTTPException(413, "Extracted text exceeds limit")
+        finally:
+            if raster is not None:
+                raster.close()
     except HTTPException:
         raise
     except Exception:
@@ -82,8 +133,11 @@ def extract_pdf(req: PDFInvoice):
     result = extract(Invoice(text="\n".join(lines) or " "))
     for field in result["fields"].values():
         page, line = locations[field["line"] - 1]
-        field.update(page=page, page_line=line)
+        field.update(page=page, page_line=line, source="ocr" if page in ocr_pages else "text")
     if blank:
         result["issues"].append("Pages without extractable text require OCR or review: " + ", ".join(map(str, blank)))
         result["review_required"] = True
-    return {**result, "page_count": len(reader.pages), "textless_pages": blank}
+    if ocr_pages:
+        result["issues"].append("OCR-derived values require manual verification")
+        result["review_required"] = True
+    return {**result, "page_count": len(reader.pages), "textless_pages": blank, "ocr_pages": ocr_pages}

@@ -38,3 +38,34 @@ def test_pdf_textless_and_invalid():
  r=c.post("/extract/pdf",json={"pdf_base64":pdf_bytes("")}).json()
  assert r["review_required"] and r["textless_pages"]==[1]
  assert c.post("/extract/pdf",json={"pdf_base64":"!!"}).status_code==422
+
+def test_ocr_opt_in(monkeypatch):
+ import app as module
+ monkeypatch.setattr(module.shutil,"which",lambda name:"tesseract")
+ monkeypatch.setattr(module,"ocr_page",lambda pdf,i:"Vendor: Acme\nInvoice no: A1\nDate: 2026-12-28\nSubtotal: 10\nTax: 2\nTotal: 12")
+ r=c.post("/extract/pdf",json={"pdf_base64":pdf_bytes(""),"ocr":True}).json()
+ assert r["ocr_pages"]==[1] and r["fields"]["total"]["source"]=="ocr"
+ assert r["reconciled"] and r["review_required"] and not r["textless_pages"]
+
+def test_ocr_missing_binary(monkeypatch):
+ import app as module
+ monkeypatch.setattr(module.shutil,"which",lambda name:None)
+ assert c.post("/extract/pdf",json={"pdf_base64":pdf_bytes(""),"ocr":True}).status_code==503
+
+def test_real_scanned_invoice():
+ import shutil, base64
+ from io import BytesIO
+ from PIL import Image, ImageDraw, ImageFont
+ if not shutil.which("tesseract"):
+  import pytest
+  pytest.skip("Install Tesseract to exercise local OCR")
+ im=Image.new("RGB",(1200,1000),"white")
+ font=ImageFont.truetype("DejaVuSans.ttf",45)
+ ImageDraw.Draw(im).multiline_text((65,60),"Vendor: Acme\nInvoice no: A1\nDate: 2026-12-28\nSubtotal: 10\nTax: 2\nTotal: 12",font=font,fill="black",spacing=24)
+ raw=BytesIO()
+ im.save(raw,format="PDF",resolution=150)
+ r=c.post("/extract/pdf",json={"pdf_base64":base64.b64encode(raw.getvalue()).decode(),"ocr":True})
+ assert r.status_code==200
+ data=r.json()
+ assert data["reconciled"] and data["review_required"]
+ assert data["fields"]["total"]["value"]=="12" and data["fields"]["total"]["source"]=="ocr"

@@ -20,7 +20,7 @@ python -m pytest -q
 
 ## Scope
 
-Text-first invoices and text-layer PDFs. OCR and PDF layout parsing are not implemented. Submit a base64-encoded PDF (maximum 5 MB and 30 pages) to `POST /extract/pdf` as `{"pdf_base64":"..."}`. Field evidence includes page and page-local line. Textless pages trigger review rather than guessed data. Use only trusted PDFs in this local MVP; compressed PDF streams are not isolated in a sandbox.
+Text-first invoices and text-layer PDFs. Opt-in English OCR for textless pages is supported using local Tesseract; PDF layout parsing is not implemented. Submit a base64-encoded PDF (maximum 5 MB and 30 pages) to `POST /extract/pdf` as `{"pdf_base64":"..."}`. Field evidence includes page and page-local line. Textless pages trigger review rather than guessed data. Use only trusted PDFs in this local MVP; compressed PDF streams are not isolated in a sandbox.
 
 ## Next milestones
 
@@ -29,3 +29,5 @@ Text-first invoices and text-layer PDFs. OCR and PDF layout parsing are not impl
 - Publish a reproducible end-to-end demo and measured results.
 
 Built with Python and FastAPI. All examples use synthetic data.
+
+Set `ocr: true` in the PDF request to recognize up to five textless pages. Install Tesseract and its English language data locally (Ubuntu: `sudo apt-get install tesseract-ocr tesseract-ocr-eng`). OCR fields carry `source: "ocr"` and require review even when arithmetic reconciles. Recognition is bounded by page count, raster size and a per-page timeout. It is not an accuracy guarantee or an untrusted-file sandbox.
