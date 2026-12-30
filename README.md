@@ -33,3 +33,5 @@ Built with Python and FastAPI. All examples use synthetic data.
 Set `ocr: true` in the PDF request to recognize up to five textless pages. Install Tesseract and its English language data locally (Ubuntu: `sudo apt-get install tesseract-ocr tesseract-ocr-eng`). OCR fields carry `source: "ocr"` and require review even when arithmetic reconciles. Recognition is bounded by page count, raster size and a per-page timeout. It is not an accuracy guarantee or an untrusted-file sandbox.
 
 Currency-prefixed amounts retain normalized currency codes. Mixed explicit currencies are flagged rather than reconciled; comma grouping must be valid international or Indian notation. Unmarked amounts are assumed to use the invoice currency.
+
+For bundled PDFs, optionally supply `page_numbers: [2, 3]` to process only those original 1-based pages. Up to 30 selected pages from a 200-page PDF are supported (same 5 MB and five OCR-page limits); `processed_pages` identifies the subset, while field provenance preserves original page numbers.

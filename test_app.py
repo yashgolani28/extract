@@ -77,3 +77,16 @@ def test_currency_reconciliation_and_grouping():
  assert data["reconciled"] is None and "mixed currencies: cannot reconcile amounts" in data["issues"]
  data=c.post("/extract",json={"text":"Total: 1,2,3"}).json()
  assert "invalid amount: total" in data["issues"] and "total" not in data["fields"]
+
+def test_selected_pdf_pages_keep_original_provenance():
+ payload={"pdf_base64":pdf_bytes("Total: 99","Subtotal: 10\nTax: 2","Total: 12"),"page_numbers":[3,2]}
+ r=c.post("/extract/pdf",json=payload)
+ assert r.status_code==200,r.text
+ data=r.json()
+ assert data["reconciled"] and data["processed_pages"]==[2,3] and data["page_count"]==3
+ assert data["fields"]["total"]["page"]==3
+ for pages in ([2,2],[0],[4]):
+  assert c.post("/extract/pdf",json={**payload,"page_numbers":pages}).status_code==422
+ large=pdf_bytes(*([""]*31))
+ assert c.post("/extract/pdf",json={"pdf_base64":large}).status_code==422
+ assert c.post("/extract/pdf",json={"pdf_base64":large,"page_numbers":[31]}).json()["textless_pages"]==[31]

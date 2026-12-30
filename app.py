@@ -63,6 +63,7 @@ def extract(req: Invoice):
 class PDFInvoice(BaseModel):
     pdf_base64: str = Field(min_length=1, max_length=7_000_000)
     ocr: bool = False
+    page_numbers: list[int] | None = Field(default=None,min_length=1,max_length=30)
 
 def ocr_page(pdf, index):
     # Bound raster dimensions and subprocess duration; no shell or persistent files.
@@ -109,8 +110,17 @@ def _extract_pdf(req: PDFInvoice):
         reader = PdfReader(BytesIO(data))
         if reader.is_encrypted:
             raise HTTPException(422, "Encrypted PDFs are unsupported")
-        if not 1 <= len(reader.pages) <= 30:
-            raise HTTPException(422, "PDF must contain 1 to 30 pages")
+        page_count = len(reader.pages)
+        if not 1 <= page_count <= 200:
+            raise HTTPException(422, "PDF must contain 1 to 200 pages")
+        if req.page_numbers is None:
+            if page_count > 30:
+                raise HTTPException(422, "Select up to 30 pages for PDFs longer than 30 pages")
+            selected = list(range(1,page_count+1))
+        else:
+            selected = sorted(set(req.page_numbers))
+            if len(selected) != len(req.page_numbers) or selected[0] < 1 or selected[-1] > page_count:
+                raise HTTPException(422, "Page numbers must be unique and within the PDF")
         lines, locations, blank, ocr_pages = [], [], [], []
         raster = None
         if req.ocr:
@@ -118,7 +128,8 @@ def _extract_pdf(req: PDFInvoice):
                 raise HTTPException(503, "Tesseract is not installed")
             raster = pdfium.PdfDocument(data)
         try:
-            for page_number, page in enumerate(reader.pages, 1):
+            for page_number in selected:
+                page = reader.pages[page_number-1]
                 text = page.extract_text() or ""
                 if not text.strip() and raster is not None:
                     if len(ocr_pages) >= 5:
@@ -149,4 +160,4 @@ def _extract_pdf(req: PDFInvoice):
     if ocr_pages:
         result["issues"].append("OCR-derived values require manual verification")
         result["review_required"] = True
-    return {**result, "page_count": len(reader.pages), "textless_pages": blank, "ocr_pages": ocr_pages}
+    return {**result, "page_count": page_count, "processed_pages": selected, "textless_pages": blank, "ocr_pages": ocr_pages}
