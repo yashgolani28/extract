@@ -16,6 +16,9 @@ ocr_lock = Lock()
 class Invoice(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
 
+CURRENCIES = {"$":"USD","₹":"INR","€":"EUR","£":"GBP"}
+GROUPED_NUMBER = re.compile(r"-?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d{1,2})?")
+
 LABELS = {
     "vendor": r"(?:vendor|supplier)",
     "invoice_number": r"(?:invoice\s*(?:number|no\.?|#))",
@@ -34,21 +37,27 @@ def extract(req: Invoice):
             if not m: continue
             raw = m[1]
             value = raw
+            currency = None
             if field in {"subtotal","tax","total"}:
                 amount = re.fullmatch(r"(?:(USD|INR|EUR|GBP|\$|₹|€|£)\s*)?(-?\d[\d,]*(?:\.\d{1,2})?)", raw)
-                if not amount:
+                if not amount or not GROUPED_NUMBER.fullmatch(amount[2]):
                     issues.append(f"invalid amount: {field}")
                     continue
                 value = str(Decimal(amount[2].replace(",","")))
-            matches.append({"value":value,"line":i,"evidence":line})
+                currency = CURRENCIES.get(amount[1], amount[1])
+            matches.append({"value":value,"line":i,"evidence":line, **({"currency":currency} if currency else {})})
         if len(matches) == 1: fields[field] = matches[0]
         elif len(matches) > 1: issues.append(f"ambiguous field: {field}")
         else: issues.append(f"missing field: {field}")
     reconciled = None
     if all(x in fields for x in ("subtotal","tax","total")):
         values = [Decimal(fields[x]["value"]) for x in ("subtotal","tax","total")]
-        reconciled = values[0]+values[1] == values[2]
-        if not reconciled: issues.append("subtotal + tax does not equal total")
+        currencies = {fields[x].get("currency") for x in ("subtotal","tax","total")} - {None}
+        if len(currencies) > 1:
+            issues.append("mixed currencies: cannot reconcile amounts")
+        else:
+            reconciled = values[0]+values[1] == values[2]
+            if not reconciled: issues.append("subtotal + tax does not equal total")
     return {"fields":fields,"reconciled":reconciled,"review_required":bool(issues),"issues":issues}
 
 class PDFInvoice(BaseModel):

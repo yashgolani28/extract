@@ -69,3 +69,11 @@ def test_real_scanned_invoice():
  data=r.json()
  assert data["reconciled"] and data["review_required"]
  assert data["fields"]["total"]["value"]=="12" and data["fields"]["total"]["source"]=="ocr"
+
+def test_currency_reconciliation_and_grouping():
+ data=c.post("/extract",json={"text":"Subtotal: INR 1,20,000\nTax: ₹ 21,600\nTotal: INR 1,41,600"}).json()
+ assert data["reconciled"] and data["fields"]["total"]["currency"]=="INR"
+ data=c.post("/extract",json={"text":"Subtotal: USD 100\nTax: EUR 10\nTotal: USD 110"}).json()
+ assert data["reconciled"] is None and "mixed currencies: cannot reconcile amounts" in data["issues"]
+ data=c.post("/extract",json={"text":"Total: 1,2,3"}).json()
+ assert "invalid amount: total" in data["issues"] and "total" not in data["fields"]

@@ -31,3 +31,5 @@ Text-first invoices and text-layer PDFs. Opt-in English OCR for textless pages i
 Built with Python and FastAPI. All examples use synthetic data.
 
 Set `ocr: true` in the PDF request to recognize up to five textless pages. Install Tesseract and its English language data locally (Ubuntu: `sudo apt-get install tesseract-ocr tesseract-ocr-eng`). OCR fields carry `source: "ocr"` and require review even when arithmetic reconciles. Recognition is bounded by page count, raster size and a per-page timeout. It is not an accuracy guarantee or an untrusted-file sandbox.
+
+Currency-prefixed amounts retain normalized currency codes. Mixed explicit currencies are flagged rather than reconciled; comma grouping must be valid international or Indian notation. Unmarked amounts are assumed to use the invoice currency.
