@@ -35,3 +35,5 @@ Set `ocr: true` in the PDF request to recognize up to five textless pages. Insta
 Currency-prefixed amounts retain normalized currency codes. Mixed explicit currencies are flagged rather than reconciled; comma grouping must be valid international or Indian notation. Unmarked amounts are assumed to use the invoice currency.
 
 For bundled PDFs, optionally supply `page_numbers: [2, 3]` to process only those original 1-based pages. Up to 30 selected pages from a 200-page PDF are supported (same 5 MB and five OCR-page limits); `processed_pages` identifies the subset, while field provenance preserves original page numbers.
+
+For PDFs with a misleading or partial text layer, opt in with `ocr: true, force_ocr_pages: [1]`. Forced pages replace the text layer with OCR output, preserve original page provenance, and share the five-page OCR budget.

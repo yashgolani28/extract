@@ -90,3 +90,13 @@ def test_selected_pdf_pages_keep_original_provenance():
  large=pdf_bytes(*([""]*31))
  assert c.post("/extract/pdf",json={"pdf_base64":large}).status_code==422
  assert c.post("/extract/pdf",json={"pdf_base64":large,"page_numbers":[31]}).json()["textless_pages"]==[31]
+
+def test_force_ocr_on_mixed_text_page(monkeypatch):
+ import app as module
+ monkeypatch.setattr(module.shutil,"which",lambda name:"tesseract")
+ monkeypatch.setattr(module,"ocr_page",lambda pdf,i:"Subtotal: 10\nTax: 2\nTotal: 12")
+ payload={"pdf_base64":pdf_bytes("Total: 999","Total: 20"),"page_numbers":[1],"force_ocr_pages":[1]}
+ assert c.post("/extract/pdf",json=payload).status_code==422
+ r=c.post("/extract/pdf",json={**payload,"ocr":True}).json()
+ assert r["reconciled"] and r["ocr_pages"]==[1] and r["fields"]["total"]["source"]=="ocr"
+ assert c.post("/extract/pdf",json={**payload,"ocr":True,"force_ocr_pages":[2]}).status_code==422

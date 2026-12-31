@@ -64,6 +64,7 @@ class PDFInvoice(BaseModel):
     pdf_base64: str = Field(min_length=1, max_length=7_000_000)
     ocr: bool = False
     page_numbers: list[int] | None = Field(default=None,min_length=1,max_length=30)
+    force_ocr_pages: list[int] = Field(default_factory=list,max_length=5)
 
 def ocr_page(pdf, index):
     # Bound raster dimensions and subprocess duration; no shell or persistent files.
@@ -92,6 +93,8 @@ def ocr_page(pdf, index):
 @app.post("/extract/pdf")
 def extract_pdf(req: PDFInvoice):
     # PDFium is not thread-safe; serialize optional raster/OCR operations.
+    if req.force_ocr_pages and not req.ocr:
+        raise HTTPException(422,"Force OCR requires ocr=true")
     if req.ocr:
         with ocr_lock:
             return _extract_pdf(req)
@@ -121,6 +124,9 @@ def _extract_pdf(req: PDFInvoice):
             selected = sorted(set(req.page_numbers))
             if len(selected) != len(req.page_numbers) or selected[0] < 1 or selected[-1] > page_count:
                 raise HTTPException(422, "Page numbers must be unique and within the PDF")
+        forced=set(req.force_ocr_pages)
+        if len(forced)!=len(req.force_ocr_pages) or not forced.issubset(selected):
+            raise HTTPException(422,"Forced OCR pages must be unique and selected")
         lines, locations, blank, ocr_pages = [], [], [], []
         raster = None
         if req.ocr:
@@ -131,9 +137,9 @@ def _extract_pdf(req: PDFInvoice):
             for page_number in selected:
                 page = reader.pages[page_number-1]
                 text = page.extract_text() or ""
-                if not text.strip() and raster is not None:
+                if (not text.strip() or page_number in forced) and raster is not None:
                     if len(ocr_pages) >= 5:
-                        raise HTTPException(422, "OCR limited to five textless pages per request")
+                        raise HTTPException(422, "OCR limited to five pages per request")
                     text = ocr_page(raster, page_number-1)
                     ocr_pages.append(page_number)
                 if not text.strip():
