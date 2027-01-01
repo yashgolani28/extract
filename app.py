@@ -196,3 +196,27 @@ def _extract_pdf(req: PDFInvoice):
         result["issues"].append("OCR-derived values require manual verification")
         result["review_required"] = True
     return {**result, "page_count": page_count, "processed_pages": selected, "textless_pages": blank, "ocr_pages": ocr_pages}
+
+class BatchPDFItem(BaseModel):
+    id: str=Field(min_length=1,max_length=100)
+    pdf_base64: str=Field(min_length=1,max_length=7_000_000)
+    page_numbers: list[int] | None=Field(default=None,min_length=1,max_length=30)
+
+class BatchPDF(BaseModel):
+    documents: list[BatchPDFItem]=Field(min_length=1,max_length=5)
+
+@app.post("/extract/pdf/batch")
+def extract_pdf_batch(req:BatchPDF):
+    if len({d.id for d in req.documents})!=len(req.documents):
+        raise HTTPException(422,"Duplicate document ID")
+    if sum(len(d.pdf_base64) for d in req.documents)>7_000_000:
+        raise HTTPException(413,"Batch exceeds encoded PDF budget")
+    results=[]
+    for d in req.documents:
+        try:
+            result=extract_pdf(PDFInvoice(pdf_base64=d.pdf_base64,page_numbers=d.page_numbers))
+            results.append({"id":d.id,"status":200,"result":result})
+        except HTTPException as exc:
+            results.append({"id":d.id,"status":exc.status_code,"error":exc.detail})
+    return {"documents":results,"succeeded":sum(r["status"]==200 for r in results)}
+

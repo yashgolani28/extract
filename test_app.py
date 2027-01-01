@@ -109,3 +109,13 @@ def test_structured_line_items_and_pdf_provenance():
  assert p["line_items"][0]["page"]==1 and p["line_items"][0]["source"]=="text"
  bad=c.post("/extract",json={"text":text.replace("3 | 4 | 12","3 | 4 | 11")}).json()
  assert bad["review_required"] and not bad["line_items_reconciled"] and not bad["line_items"][0]["reconciled"]
+
+def test_pdf_batch_preserves_order_and_isolates_document_failure():
+ text="Vendor: Demo\nInvoice no: X\nDate: today\nSubtotal: 10\nTax: 2\nTotal: 12"
+ docs=[{"id":"first","pdf_base64":pdf_bytes(text)},{"id":"bad","pdf_base64":"!!"},{"id":"last","pdf_base64":pdf_bytes(text)}]
+ r=c.post("/extract/pdf/batch",json={"documents":docs}).json()
+ assert r["succeeded"]==2
+ assert [d["id"] for d in r["documents"]]==["first","bad","last"]
+ assert [d["status"] for d in r["documents"]]==[200,422,200]
+ assert r["documents"][0]["result"]["fields"]["total"]["page"]==1
+ assert c.post("/extract/pdf/batch",json={"documents":[docs[0],docs[0]]}).status_code==422
