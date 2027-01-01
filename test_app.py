@@ -100,3 +100,12 @@ def test_force_ocr_on_mixed_text_page(monkeypatch):
  r=c.post("/extract/pdf",json={**payload,"ocr":True}).json()
  assert r["reconciled"] and r["ocr_pages"]==[1] and r["fields"]["total"]["source"]=="ocr"
  assert c.post("/extract/pdf",json={**payload,"ocr":True,"force_ocr_pages":[2]}).status_code==422
+
+def test_structured_line_items_and_pdf_provenance():
+ text="Vendor: Demo\nInvoice no: X\nDate: today\nSubtotal: 12\nTax: 0\nTotal: 12\nItem: Bolt | 3 | 4 | 12"
+ r=c.post("/extract",json={"text":text}).json()
+ assert r["line_items_reconciled"] and r["line_items"][0]["reconciled"]
+ p=c.post("/extract/pdf",json={"pdf_base64":pdf_bytes(text)}).json()
+ assert p["line_items"][0]["page"]==1 and p["line_items"][0]["source"]=="text"
+ bad=c.post("/extract",json={"text":text.replace("3 | 4 | 12","3 | 4 | 11")}).json()
+ assert bad["review_required"] and not bad["line_items_reconciled"] and not bad["line_items"][0]["reconciled"]

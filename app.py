@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import re
 import base64
 import binascii
@@ -27,6 +27,29 @@ LABELS = {
     "tax": r"(?:tax|vat|gst)",
     "total": r"(?:grand total|total|amount due)",
 }
+def line_items(text, issues):
+    items=[]
+    for i,line in enumerate(text.splitlines(),1):
+        if not re.match(r"\s*item\s*:",line,re.I):
+            continue
+        parts=re.split(r"\|",line.split(":",1)[1])
+        if len(parts)!=4:
+            issues.append(f"invalid line item: {i}")
+            continue
+        desc,qty,unit,total=(x.strip() for x in parts)
+        if not desc or len(desc)>300 or not all(re.fullmatch(r"\d{1,12}(?:\.\d{1,3})?",x) for x in (qty,unit,total)):
+            issues.append(f"invalid line item: {i}")
+            continue
+        q,u,t=map(Decimal,(qty,unit,total))
+        if q<=0 or max(-u.as_tuple().exponent,-t.as_tuple().exponent)>2:
+            issues.append(f"invalid line item: {i}")
+            continue
+        ok=(q*u).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)==t
+        if not ok:
+            issues.append(f"line item mismatch: {i}")
+        items.append({"description":desc,"quantity":str(q),"unit_price":str(u),"total":str(t),"reconciled":ok,"line":i,"evidence":line})
+    return items
+
 @app.post("/extract")
 def extract(req: Invoice):
     fields, issues = {}, []
@@ -58,7 +81,13 @@ def extract(req: Invoice):
         else:
             reconciled = values[0]+values[1] == values[2]
             if not reconciled: issues.append("subtotal + tax does not equal total")
-    return {"fields":fields,"reconciled":reconciled,"review_required":bool(issues),"issues":issues}
+    items=line_items(req.text,issues)
+    item_reconciled=None
+    if items and "subtotal" in fields:
+        item_reconciled=sum(Decimal(x["total"]) for x in items)==Decimal(fields["subtotal"]["value"])
+        if not item_reconciled:
+            issues.append("line item totals do not equal subtotal")
+    return {"fields":fields,"reconciled":reconciled,"line_items":items,"line_items_reconciled":item_reconciled,"review_required":bool(issues),"issues":issues}
 
 class PDFInvoice(BaseModel):
     pdf_base64: str = Field(min_length=1, max_length=7_000_000)
@@ -157,7 +186,7 @@ def _extract_pdf(req: PDFInvoice):
     except Exception:
         raise HTTPException(422, "PDF could not be parsed")
     result = extract(Invoice(text="\n".join(lines) or " "))
-    for field in result["fields"].values():
+    for field in [*result["fields"].values(),*result["line_items"]]:
         page, line = locations[field["line"] - 1]
         field.update(page=page, page_line=line, source="ocr" if page in ocr_pages else "text")
     if blank:
