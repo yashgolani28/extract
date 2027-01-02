@@ -212,9 +212,20 @@ def extract_pdf_batch(req:BatchPDF):
     if sum(len(d.pdf_base64) for d in req.documents)>7_000_000:
         raise HTTPException(413,"Batch exceeds encoded PDF budget")
     results=[]
+    seen_invoices={}
     for d in req.documents:
         try:
             result=extract_pdf(PDFInvoice(pdf_base64=d.pdf_base64,page_numbers=d.page_numbers))
+            fields=result["fields"]
+            if "vendor" in fields and "invoice_number" in fields:
+                key=tuple(" ".join(fields[k]["value"].casefold().split()) for k in ("vendor","invoice_number"))
+                if all(key):
+                    if key in seen_invoices:
+                        result["duplicate_of"]=seen_invoices[key]
+                        result["issues"].append("Possible duplicate vendor and invoice number in batch")
+                        result["review_required"]=True
+                    else:
+                        seen_invoices[key]=d.id
             results.append({"id":d.id,"status":200,"result":result})
         except HTTPException as exc:
             results.append({"id":d.id,"status":exc.status_code,"error":exc.detail})

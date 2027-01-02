@@ -119,3 +119,16 @@ def test_pdf_batch_preserves_order_and_isolates_document_failure():
  assert [d["status"] for d in r["documents"]]==[200,422,200]
  assert r["documents"][0]["result"]["fields"]["total"]["page"]==1
  assert c.post("/extract/pdf/batch",json={"documents":[docs[0],docs[0]]}).status_code==422
+
+def test_batch_duplicate_invoices(monkeypatch):
+    import app as module
+    def fake(req):
+        vendor=" ACME  Ltd " if req.pdf_base64=="a" else "acme ltd"
+        return {"fields":{"vendor":{"value":vendor},"invoice_number":{"value":"INV-1"}},"issues":[],"review_required":False}
+    monkeypatch.setattr(module,"extract_pdf",fake)
+    result=module.extract_pdf_batch(module.BatchPDF(documents=[{"id":"first","pdf_base64":"a"},{"id":"second","pdf_base64":"b"}]))
+    assert result["succeeded"]==2
+    assert "duplicate_of" not in result["documents"][0]["result"]
+    duplicate=result["documents"][1]["result"]
+    assert duplicate["duplicate_of"]=="first" and duplicate["review_required"]
+

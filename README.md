@@ -41,3 +41,5 @@ For PDFs with a misleading or partial text layer, opt in with `ocr: true, force_
 Explicit structured lines `Item: Bolt | 3 | 4.00 | 12.00` (description, quantity, unit price, total) are extracted with row evidence and PDF page provenance. Row totals use decimal half-up rounding and are checked against the subtotal. This is a conservative labelled-row format, not arbitrary table-layout recognition.
 
 `POST /extract/pdf/batch` accepts up to five uniquely identified text-layer PDFs (7 MB total encoded input), with optional selected pages per document. Results retain input order and individual success/error status, so one bad PDF does not discard the other documents. OCR remains opt-in through the single-document endpoint.
+
+Batch PDF responses flag later invoices with the same case-insensitive, whitespace-normalized vendor and invoice number as possible duplicates, preserving all documents and identifying the first via `duplicate_of`. Manual review remains necessary.
