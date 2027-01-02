@@ -132,3 +132,22 @@ def test_batch_duplicate_invoices(monkeypatch):
     duplicate=result["documents"][1]["result"]
     assert duplicate["duplicate_of"]=="first" and duplicate["review_required"]
 
+
+def test_real_image_invoice():
+    import base64,shutil
+    from io import BytesIO
+    from PIL import Image,ImageDraw,ImageFont
+    if not shutil.which("tesseract"):
+        import pytest
+        pytest.skip("Install Tesseract to exercise local OCR")
+    im=Image.new("RGB",(1200,1000),"white")
+    font=ImageFont.truetype("DejaVuSans.ttf",45)
+    ImageDraw.Draw(im).multiline_text((65,60),"Vendor: Acme\nInvoice no: A1\nDate: 2026-12-28\nSubtotal: 10\nTax: 2\nTotal: 12",font=font,fill="black",spacing=24)
+    raw=BytesIO()
+    im.save(raw,format="PNG")
+    response=c.post("/extract/image",json={"image_base64":base64.b64encode(raw.getvalue()).decode()})
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert result["reconciled"] and result["review_required"] and result["fields"]["total"]["source"]=="ocr"
+    assert c.post("/extract/image",json={"image_base64":"!!"}).status_code==422
+

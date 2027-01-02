@@ -43,3 +43,5 @@ Explicit structured lines `Item: Bolt | 3 | 4.00 | 12.00` (description, quantity
 `POST /extract/pdf/batch` accepts up to five uniquely identified text-layer PDFs (7 MB total encoded input), with optional selected pages per document. Results retain input order and individual success/error status, so one bad PDF does not discard the other documents. OCR remains opt-in through the single-document endpoint.
 
 Batch PDF responses flag later invoices with the same case-insensitive, whitespace-normalized vendor and invoice number as possible duplicates, preserving all documents and identifying the first via `duplicate_of`. Manual review remains necessary.
+
+`POST /extract/image` accepts `{"image_base64":"..."}` for a single PNG/JPEG photo. It runs local Tesseract with bounded size (5 MB, 12 MP), EXIF orientation correction, and a 12-second OCR timeout. Returned evidence is marked OCR-derived and always requires review.

@@ -231,3 +231,46 @@ def extract_pdf_batch(req:BatchPDF):
             results.append({"id":d.id,"status":exc.status_code,"error":exc.detail})
     return {"documents":results,"succeeded":sum(r["status"]==200 for r in results)}
 
+
+class ImageInvoice(BaseModel):
+    image_base64: str=Field(min_length=1,max_length=7_000_000)
+
+@app.post("/extract/image")
+def extract_image(req:ImageInvoice):
+    """Local OCR for single PNG or JPEG invoice photographs."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        data=base64.b64decode(req.image_base64,validate=True)
+        if len(data)>5_000_000:
+            raise HTTPException(413,"Image exceeds 5 MB")
+        with Image.open(BytesIO(data),formats=["PNG","JPEG"]) as image:
+            if image.width*image.height>12_000_000 or getattr(image,"n_frames",1)!=1:
+                raise HTTPException(422,"Image exceeds pixel limit or has multiple frames")
+            normalized=ImageOps.exif_transpose(image).convert("RGB")
+            normalized.thumbnail((2400,2400))
+            output=BytesIO()
+            normalized.save(output,format="PNG")
+    except (ValueError,binascii.Error,UnidentifiedImageError,OSError,Image.DecompressionBombError):
+        raise HTTPException(422,"Invalid PNG or JPEG image") from None
+    if not ocr_lock.acquire(blocking=False):
+        raise HTTPException(429,"OCR capacity reached",headers={"Retry-After":"1"})
+    try:
+        try:
+            proc=subprocess.run(["tesseract","stdin","stdout","-l","eng","--psm","6"],
+                input=output.getvalue(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError,FileNotFoundError):
+            raise HTTPException(503,"OCR failed or timed out") from None
+    finally:
+        ocr_lock.release()
+    text=proc.stdout.decode("utf-8",errors="replace")
+    if len(text)>100_000:
+        raise HTTPException(422,"OCR text exceeds extraction limit")
+    result=extract(Invoice(text=text or " "))
+    for field in result["fields"].values():
+        field["source"]="ocr"
+    for item in result["line_items"]:
+        item["source"]="ocr"
+    result["review_required"]=True
+    result["issues"].append("OCR-derived values require manual verification")
+    return result
+
